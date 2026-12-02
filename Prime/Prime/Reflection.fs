@@ -300,6 +300,7 @@ module TypeExtensions =
     let private PropertyArrays = ConcurrentDictionary<Type, PropertyInfo array> (HashIdentity.Reference)
     let private PropertiesWritable = ConcurrentDictionary<string * Type, PropertyInfo> (HashIdentity.Structural)
     let private PropertiesWritableArray = ConcurrentDictionary<Type, PropertyInfo array> (HashIdentity.Structural)
+    let private ZeroGetters = ConcurrentDictionary<Type, MethodInfo option> (HashIdentity.Reference)
 
     let private getProperties (ty : Type) =
         match PropertyArrays.TryGetValue ty with
@@ -322,29 +323,58 @@ module TypeExtensions =
             | Some attribute -> Some attribute.DefaultValue
             | None -> None
 
-        /// Attempt to get the default value for a type, including from its DefaultValueAttribute when available.
+        /// Attempt to get the value of the type's own static Zero, as F# defines for its generic zero. A type defines
+        /// one when its zero depends on more than zeroed memory, such as on how a program is configured.
         /// Never returns Some null.
-        /// Thread-safe if invoked ctor is.
+        /// Thread-safe if the invoked Zero is.
+        member this.TryGetZeroValue () =
+            let zeroGetterOpt =
+                match ZeroGetters.TryGetValue this with
+                | (true, zeroGetterOpt) -> zeroGetterOpt
+                | (false, _) ->
+                    let zeroGetterOpt =
+                        match this.GetMethod ("get_Zero", BindingFlags.Public ||| BindingFlags.Static, null, [||], null) with
+                        | null -> None
+                        | zeroGetter when zeroGetter.ReturnType = this && not this.ContainsGenericParameters -> Some zeroGetter
+                        | _ -> None
+                    ZeroGetters.TryAdd (this, zeroGetterOpt) |> ignore<bool>
+                    zeroGetterOpt
+            match zeroGetterOpt with
+            | Some zeroGetter ->
+                match zeroGetter.Invoke (null, [||]) with
+                | null -> None
+                | zero -> Some zero
+            | None -> None
+
+        /// Attempt to get the default value for a type, including from its DefaultValueAttribute or its static Zero
+        /// when available.
+        /// NOTE: a type's static Zero takes precedence over zeroed memory so that a value type whose zero depends on
+        /// configuration, such as Nu's GameTime, defaults to the zero that's configured.
+        /// Never returns Some null.
+        /// Thread-safe if invoked ctor or Zero is.
         member this.TryGetDefaultValue () =
             match this.TryGetDefaultValueFromAttribute () with
             | None ->
-                if this.IsPrimitive || this.IsValueType then Some (Activator.CreateInstance this)
-                elif this = typeof<string> then Some (String.Empty :> obj)
-                elif this.IsArray then Some (Reflection.objsToArray this [||])
-                elif this.Name = typedefof<_ list>.Name then Some (Reflection.objsToList this [])
-                elif this.Name = typedefof<_ Set>.Name then Some (Reflection.objsToSet this Set.empty)
-                elif this.Name = typedefof<Map<_, _>>.Name then Some (Reflection.pairsToMap this Map.empty)
-                elif this.Name = typedefof<_ FList>.Name then Some (Reflection.objsToFList this [])
-                elif this.Name = typedefof<_ FSet>.Name then Some (Reflection.objsToFSet this FSet.empty)
-                elif this.Name = typedefof<FMap<_, _>>.Name then Some (Reflection.pairsToFMap this FMap.empty)
-                elif FSharpType.IsUnion this then
-                    let unionCases = FSharpType.GetUnionCases this
-                    if (unionCases[0].GetFields ()).Length = 0
-                    then Some (FSharpValue.MakeUnion (unionCases[0], [||]))
-                    else Some (FormatterServices.GetUninitializedObject this)
-                elif notNull (this.GetConstructor [||]) then Some (Activator.CreateInstance ())
-                elif FSharpType.IsRecord this then Some (FormatterServices.GetUninitializedObject this)
-                else None
+                match this.TryGetZeroValue () with
+                | Some _ as zeroOpt -> zeroOpt
+                | None ->
+                    if this.IsPrimitive || this.IsValueType then Some (Activator.CreateInstance this)
+                    elif this = typeof<string> then Some (String.Empty :> obj)
+                    elif this.IsArray then Some (Reflection.objsToArray this [||])
+                    elif this.Name = typedefof<_ list>.Name then Some (Reflection.objsToList this [])
+                    elif this.Name = typedefof<_ Set>.Name then Some (Reflection.objsToSet this Set.empty)
+                    elif this.Name = typedefof<Map<_, _>>.Name then Some (Reflection.pairsToMap this Map.empty)
+                    elif this.Name = typedefof<_ FList>.Name then Some (Reflection.objsToFList this [])
+                    elif this.Name = typedefof<_ FSet>.Name then Some (Reflection.objsToFSet this FSet.empty)
+                    elif this.Name = typedefof<FMap<_, _>>.Name then Some (Reflection.pairsToFMap this FMap.empty)
+                    elif FSharpType.IsUnion this then
+                        let unionCases = FSharpType.GetUnionCases this
+                        if (unionCases[0].GetFields ()).Length = 0
+                        then Some (FSharpValue.MakeUnion (unionCases[0], [||]))
+                        else Some (FormatterServices.GetUninitializedObject this)
+                    elif notNull (this.GetConstructor [||]) then Some (Activator.CreateInstance ())
+                    elif FSharpType.IsRecord this then Some (FormatterServices.GetUninitializedObject this)
+                    else None
             | Some _ as someDefaultValue -> someDefaultValue
 
         /// Get the default value for a type.

@@ -32,6 +32,26 @@ type ComplexUnionAbstract =
         | ComplexUnionAbstract of int
         static member make x = ComplexUnionAbstract x
 
+/// Whether ConfiguredZero's zero is its ticking case, standing in for configuration such as Nu's desired frame rate.
+module ConfiguredZeroConfig =
+    let mutable Ticking = true
+
+/// A value type whose zero depends on configuration rather than on its zeroed memory, as Nu's GameTime's does. Its
+/// zeroed memory is its first case, so only its static Zero gives the ticking case.
+type [<Struct>] ConfiguredZero =
+    | UpdateZero of Updates : int64
+    | TickZero of Ticks : int64
+    static member get_Zero () = if ConfiguredZeroConfig.Ticking then TickZero 0L else UpdateZero 0L
+
+type [<SymbolicExpansion>] ConfiguredZeroRecord =
+    { Name : string
+      Time : ConfiguredZero }
+
+/// A value type without a static Zero, whose default stays its zeroed memory.
+type [<Struct>] UnconfiguredUnion =
+    | UnconfiguredFirst of First : int
+    | UnconfiguredSecond of Second : int
+
 module SymbolTests =
 
     let [<Test>] spacedOnStringWithSpacesAndNumberWorks () =
@@ -172,3 +192,30 @@ module SymbolTests =
         let symbolStr = "[5ec8734f-6a3d-4472-b86a-78125d238dc2]"
         let prettyStr = PrettyPrinter.prettyPrint symbolStr prettyPrinter
         Assert.Equal (symbolStr, prettyStr)
+
+    let [<Test>] defaultValueOfTypeWithStaticZeroIsItsZero () =
+        ConfiguredZeroConfig.Ticking <- true
+        Assert.Equal (TickZero 0L, typeof<ConfiguredZero>.GetDefaultValue () :?> ConfiguredZero)
+
+    let [<Test>] defaultValueOfTypeWithStaticZeroFollowsConfigurationWhenCreated () =
+        try ConfiguredZeroConfig.Ticking <- false
+            Assert.Equal (UpdateZero 0L, typeof<ConfiguredZero>.GetDefaultValue () :?> ConfiguredZero)
+            ConfiguredZeroConfig.Ticking <- true
+            Assert.Equal (TickZero 0L, typeof<ConfiguredZero>.GetDefaultValue () :?> ConfiguredZero)
+        finally ConfiguredZeroConfig.Ticking <- true
+
+    let [<Test>] defaultValueOfValueTypeWithoutStaticZeroIsZeroedMemory () =
+        Assert.Equal (UnconfiguredFirst 0, typeof<UnconfiguredUnion>.GetDefaultValue () :?> UnconfiguredUnion)
+        Assert.Equal (0, typeof<int>.GetDefaultValue () :?> int)
+
+    let [<Test>] canConvertStringToExpandedRecordMissingFieldOfTypeWithStaticZero () =
+        ConfiguredZeroConfig.Ticking <- true
+        let value = scvalue<ConfiguredZeroRecord> "[[Name Jim]]"
+        Assert.Equal ("Jim", value.Name)
+        Assert.Equal (TickZero 0L, value.Time)
+
+    let [<Test>] canConvertStringToTupleMissingElementOfTypeWithStaticZero () =
+        ConfiguredZeroConfig.Ticking <- true
+        let (name, time) = scvalue<string * ConfiguredZero> "[Jim]"
+        Assert.Equal ("Jim", name)
+        Assert.Equal (TickZero 0L, time)
