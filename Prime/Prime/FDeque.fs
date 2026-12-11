@@ -13,62 +13,55 @@ open System.Collections.Generic
 ///
 /// Source code taken from - https://github.com/fsprojects/FSharpx.Collections/blob/3f566db698c832ea34b8c1f715d6891b2591d9f9/src/FSharpx.Collections/Queue.fs
 /// Licensed under Apache-2.0 by its original authors.
-type [<DefaultValue "[]">] FDeque<'T>(front, rBack) =
-    let mutable hashCode = None
+type [<DefaultValue "[]">] FDeque<'T> internal (front : 'T list, rBack : 'T list, length : int) =
+    let mutable hashCode = 0
+    let mutable hashCodeComputed = false
+
+    /// O(n). Make a deque of the given front list and reversed back list.
+    new (front : 'T list, rBack : 'T list) = FDeque<'T> (front, rBack, front.Length + rBack.Length)
+
     member internal this.front = front
     member internal this.rBack = rBack
+    member internal this.HashCodeComputed = hashCodeComputed
 
     override this.GetHashCode() =
-        match hashCode with
-        | None ->
-            let mutable hash = 1
-
-            for x in this do
-                hash <- 31 * hash + Unchecked.hash x
-
-            hashCode <- Some hash
-            hash
-        | Some hash -> hash
+        if not hashCodeComputed then
+            hashCode <- ListPair.hash front rBack
+            hashCodeComputed <- true
+        hashCode
 
     override this.Equals(other) =
-        if refEq (this :> obj) other
-        then true
-        else
-            match other with
-            | :? FDeque<'T> as y ->
-                if refEq this.front y.front && refEq this.rBack y.rBack then true
-                else (this :> IEquatable<FDeque<'T>>).Equals(y)
-            | _ -> false
+        match other with
+        | :? FDeque<'T> as y -> (this :> IEquatable<FDeque<'T>>).Equals y
+        | _ -> false
 
     /// O(1). Returns a new deque with the element added to the end.
     member this.Conj x =
-        FDeque(front, x :: rBack)
+        FDeque(front, x :: rBack, inc length)
 
     /// O(1). Returns a new deque with the element added to the beginning.
     member this.Cons x =
-        FDeque(x :: front, rBack)
+        FDeque(x :: front, rBack, inc length)
 
     /// O(1) amortized, O(n), worst case. Returns first element.
     member this.Head =
         match front, rBack with
         | [], [] -> raise(new System.Exception("Deque is empty"))
         | hd :: _, _ -> hd
-        | [], xs -> List.rev xs |> List.head
+        | [], xs -> List.last xs
 
     /// O(1) amortized, O(n), worst case. Returns option first element.
     member this.TryHead: 'T option =
         match front, rBack with
         | [], [] -> None
         | hd :: _, _ -> Some(hd)
-        | [], xs ->
-            let x = List.rev xs |> List.head
-            Some(x)
+        | [], xs -> Some(List.last xs)
 
     /// O(1) amortized, O(n), worst case. Returns the first element.
     member this.Initial =
         match front, rBack with
         | [], [] -> raise(new System.Exception("Deque is empty"))
-        | _, _ :: xs -> FDeque(front, xs)
+        | _, _ :: xs -> FDeque(front, xs, dec length)
         | _, [] -> //splits front in two, favoring frontbot for odd length
             let half = front.Length / 2
             let a = Array.ofList front
@@ -77,13 +70,13 @@ type [<DefaultValue "[]">] FDeque<'T>(front, rBack) =
             Array.blit a 0 frontA 0 frontA.Length
             Array.blit a frontA.Length rBackA 0 rBackA.Length
             let rBackA' = Array.rev rBackA
-            FDeque(List.ofArray frontA, List.ofArray rBackA')
+            FDeque(List.ofArray frontA, List.ofArray rBackA', dec length)
 
     /// O(1) amortized, O(n), worst case. Returns option first element.
     member this.TryInitial =
         match front, rBack with
         | [], [] -> None
-        | _, _ :: xs -> Some(FDeque(front, xs))
+        | _, _ :: xs -> Some(FDeque(front, xs, dec length))
         | _, [] -> //splits front in two, favoring frontbot for odd length
             let half = front.Length / 2
             let a = Array.ofList front
@@ -92,7 +85,7 @@ type [<DefaultValue "[]">] FDeque<'T>(front, rBack) =
             Array.blit a 0 frontA 0 frontA.Length
             Array.blit a frontA.Length rBackA 0 rBackA.Length
             let rBackA' = Array.rev rBackA
-            Some(FDeque(List.ofArray frontA, List.ofArray rBackA'))
+            Some(FDeque(List.ofArray frontA, List.ofArray rBackA', dec length))
 
     /// O(1). Returns true if the deque has no elements.
     member this.IsEmpty =
@@ -104,28 +97,28 @@ type [<DefaultValue "[]">] FDeque<'T>(front, rBack) =
     member this.Last =
         match front, rBack with
         | [], [] -> raise(new System.Exception("Deque is empty"))
-        | xs, [] -> List.rev xs |> List.head
+        | xs, [] -> List.last xs
         | _, hd :: _ -> hd
 
     /// O(1) amortized, O(n), worst case. Returns option last element.
     member this.TryLast =
         match front, rBack with
         | [], [] -> None
-        | xs, [] -> Some(List.rev xs |> List.head)
+        | xs, [] -> Some(List.last xs)
         | _, hd :: _ -> Some(hd)
 
     /// O(1). Returns the count of elememts.
-    member this.Length = front.Length + rBack.Length
+    member this.Length = length
 
     /// O(1). Returns deque reversed.
-    member this.Rev = (new FDeque<'T>(rBack, front))
+    member this.Rev = (new FDeque<'T>(rBack, front, length))
 
     /// O(1) amortized, O(n), worst case. Returns a new deque of the elements trailing the first element.
     member this.Tail =
         match front, rBack with
         | [], [] -> raise(new System.Exception("Deque is empty"))
-        | _ :: xs, _ -> FDeque(xs, rBack)
-        | [], [ _ ] -> FDeque([], [])
+        | _ :: xs, _ -> FDeque(xs, rBack, dec length)
+        | [], [ _ ] -> FDeque([], [], 0)
         | _, _ -> //splits rear in two, favoring rearbot for odd length
             let a = Array.ofList rBack
             let half = a.Length / 2
@@ -134,13 +127,13 @@ type [<DefaultValue "[]">] FDeque<'T>(front, rBack) =
             Array.blit a 0 rBackA 0 rBackA.Length
             Array.blit a rBackA.Length frontA 0 frontA.Length
             let frontA' = Array.rev frontA
-            FDeque(List.ofArray frontA', List.ofArray rBackA)
+            FDeque(List.ofArray frontA', List.ofArray rBackA, dec length)
 
     /// O(1) amortized, O(n), worst case. Returns option deque of the elements trailing the first element.
     member this.TryTail =
         match front, rBack with
         | [], [] -> None
-        | _ :: xs, _ -> Some(FDeque(xs, rBack))
+        | _ :: xs, _ -> Some(FDeque(xs, rBack, dec length))
         | _, _ -> //splits rear in two, favoring rearbot for odd length
             let half = rBack.Length / 2
             let a = Array.ofList rBack
@@ -149,7 +142,7 @@ type [<DefaultValue "[]">] FDeque<'T>(front, rBack) =
             Array.blit a 0 rBackA 0 rBackA.Length
             Array.blit a rBackA.Length frontA 0 frontA.Length
             let frontA' = Array.rev frontA
-            Some(FDeque(List.ofArray frontA', List.ofArray rBackA))
+            Some(FDeque(List.ofArray frontA', List.ofArray rBackA, dec length))
 
     /// O(1) amortized, O(n), worst case. Returns the first element and tail.
     member this.Uncons =
@@ -175,36 +168,31 @@ type [<DefaultValue "[]">] FDeque<'T>(front, rBack) =
         | [], [] -> None
         | _, _ -> Some(this.Initial, this.Last)
 
-    /// O(1). Returns a deque of the list
-    static member OfList xs =
-        FDeque<'T>(xs, [])
+    /// O(n). Returns a deque of the list
+    static member OfList (xs : 'T list) =
+        FDeque<'T>(xs, [], xs.Length)
 
     /// O(n). Returns a deque of the seq.
     static member OfSeq xs =
-        FDeque<'T>((List.ofSeq xs), [])
+        FDeque<'T>.OfList (List.ofSeq xs)
 
     interface IEquatable<FDeque<'T>> with
         member this.Equals(y) =
             if refEq this y then true
-            elif this.Length <> y.Length then false
-            elif this.GetHashCode() <> y.GetHashCode() then false
-            else Seq.forall2 (Unchecked.equals) this y
+            elif length <> y.Length then false
+            elif hashCodeComputed && y.HashCodeComputed && hashCode <> y.GetHashCode () then false
+            else ListPair.equals length front rBack y.front y.rBack
 
     interface IEnumerable<'T> with
         member this.GetEnumerator() =
-            let e = seq {
-                yield! front
-                yield! (List.rev rBack)
-            }
-
-            e.GetEnumerator()
+            new ListPairEnumerator<'T> (front, rBack) :> IEnumerator<'T>
 
     interface IEnumerable with
         member this.GetEnumerator() =
-            (this :> _ seq).GetEnumerator() :> IEnumerator
+            new ListPairEnumerator<'T> (front, rBack) :> IEnumerator
 
     interface IReadOnlyCollection<'T> with
-        member this.Count = this.Length
+        member this.Count = length
 
 [<RequireQualifiedAccess>]
 module FDeque =
@@ -228,17 +216,15 @@ module FDeque =
     let inline cons (x: 'T) (q: FDeque<'T>) = q.Cons x
 
     /// O(1). Returns deque of no elements.
-    let empty<'T> = FDeque<'T>(List.Empty, List.Empty)
+    let empty<'T> = FDeque<'T>(List.Empty, List.Empty, 0)
 
     /// O(n). Applies a function to each element of the deque, threading an accumulator argument through the computation, left to right
     let fold (f: ('State -> 'T -> 'State)) (state: 'State) (q: FDeque<'T>) =
-        let s = List.fold f state q.front
-        List.fold f s (List.rev q.rBack)
+        ListPair.fold f state q.front q.rBack
 
     /// O(n). Applies a function to each element of the deque, threading an accumulator argument through the computation, right to left
     let foldBack (f: ('T -> 'State -> 'State)) (q: FDeque<'T>) (state: 'State) =
-        let s = List.foldBack f (List.rev q.rBack) state
-        (List.foldBack f q.front s)
+        ListPair.foldBack f q.front q.rBack state
 
     /// O(1) amortized, O(n), worst case. Returns the first element.
     let inline head(q: FDeque<'T>) = q.Head
@@ -264,13 +250,13 @@ module FDeque =
     /// O(1). Returns the count of elememts.
     let inline length(q: FDeque<'T>) = q.Length
 
-    /// Check that an FStack contains the given item.
-    let contains item (q: FDeque<'T>) = Seq.contains item q
+    /// Check that an FDeque contains the given item.
+    let contains item (q: FDeque<'T>) = List.contains item q.front || List.contains item q.rBack
 
     /// O(n), worst case. Returns a deque of the two lists concatenated.
-    let ofCatLists (xs: 'T list) (ys: 'T list) = FDeque<'T>(xs, (List.rev ys))
+    let ofCatLists (xs: 'T list) (ys: 'T list) = FDeque<'T>(xs, (List.rev ys), xs.Length + ys.Length)
 
-    /// O(1). Returns a deque of the list
+    /// O(n). Returns a deque of the list
     let ofList xs = FDeque.OfList xs
 
     /// O(n). Returns a deque of the seq.
@@ -280,7 +266,7 @@ module FDeque =
     let inline rev(q: FDeque<'T>) = q.Rev
 
     /// O(1). Returns a deque of one element.
-    let singleton(x: 'T) = FDeque<'T>([ x ], List.Empty)
+    let singleton(x: 'T) = FDeque<'T>([ x ], List.Empty, 1)
 
     /// O(1) amortized, O(n), worst case. Returns a new deque of the elements trailing the first element.
     let inline tail(q: FDeque<'T>) = q.Tail
@@ -303,20 +289,28 @@ module FDeque =
     /// O(1) amortized, O(n), worst case. Returns option first element and tail.
     let inline tryUnconj(q: FDeque<'T>) = q.TryUnconj
 
-    /// O(n). Map implemented in terms of seq (to save some development time).
-    let map mapper (q: FDeque<'T>) : FDeque<'T2> = Seq.map mapper q |> ofSeq
+    /// O(n). Copies the given deque into an array.
+    let toArray(q: FDeque<'T>) = ListPair.toArray q.Length q.front q.rBack
 
-    /// O(n). Filter implemented in terms of seq (to save some development time).
-    let filter pred (q: FDeque<'T>) = Seq.filter pred q |> ofSeq
+    /// O(n). Map over the elements of a deque.
+    let map mapper (q: FDeque<'T>) : FDeque<'T2> =
+        ofList (foldBack (fun item items -> mapper item :: items) q [])
 
-    /// O(n). Iter implmented in terms of seq (to save some development time).
-    let iter action (q: FDeque<'T>) = Seq.iter action q
+    /// O(n). Filter the elements of a deque.
+    let filter pred (q: FDeque<'T>) =
+        ofList (foldBack (fun item items -> if pred item then item :: items else items) q [])
 
-    /// O(n). Choose implemented in terms of seq (to save some development time).
-    let choose chooser (q: FDeque<'T>) : FDeque<'T2> = Seq.choose chooser q |> ofSeq
+    /// O(n). Iterate over the elements of a deque.
+    let iter action (q: FDeque<'T>) =
+        fold (fun () item -> action item) () q
 
-    /// O(n). Append implemented in terms of seq (to save some development time).
-    let append (q: FDeque<'T>) (q2: FDeque<'T>) = Seq.append q q2 |> ofSeq
+    /// O(n). Choose over the elements of a deque.
+    let choose chooser (q: FDeque<'T>) : FDeque<'T2> =
+        ofList (foldBack (fun item items -> match chooser item with Some item' -> item' :: items | None -> items) q [])
+
+    /// O(n). Append one deque to another.
+    let append (q: FDeque<'T>) (q2: FDeque<'T>) =
+        FDeque<'T>(q.front, q2.rBack @ List.rev q2.front @ q.rBack, q.Length + q2.Length)
 
     /// O(n). Concat implemented in terms of seq (to save some development time).
     let concat (q: FDeque<'T seq>) = Seq.concat q |> ofSeq

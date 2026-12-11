@@ -9,7 +9,9 @@ open System.Text.RegularExpressions
 [<RequireQualifiedAccess>]
 module String =
 
-    let private SpacedRegex = Regex "([A-Z][a-z]*|[0-9][a-z]+)"
+    // a word is a run of capitals that starts a capitalized word (as HTTP does in HTTPServer), a word with at most one
+    // leading capital, a run of capitals, or a number with any lowercase letters that follow it (as in 2nd)
+    let private SpacedRegex = Regex (@"\p{Lu}+(?=\p{Lu}\p{Ll})|\p{Lu}?\p{Ll}+|\p{Lu}+|\p{Nd}+\p{Ll}*", RegexOptions.Compiled)
 
     /// The empty string.
     let [<Literal>] empty = ""
