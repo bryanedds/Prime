@@ -47,5 +47,6 @@ refinement/
 #########
 # Nuget #
 #########
+*.nupkg
 packages/
 !packages/repositories.config
